@@ -67,6 +67,16 @@ fn official_protojson_and_protovalidate_agree() {
         add("Choice", value);
     }
     for value in [
+        json!({}),
+        json!({"name":"ok"}),
+        json!({"name":"x"}),
+        json!({"enabled":true}),
+        json!({"enabled":false}),
+        json!({"name":"ok","enabled":true}),
+    ] {
+        add("ImplicitChoice", value);
+    }
+    for value in [
         json!({"child":{}}),
         json!({"children":[{}]}),
         json!({"checked":{}}),

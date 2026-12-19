@@ -159,6 +159,7 @@ impl<'a> Generator<'a> {
                 "{name}: message extensions have no ProtoJSON mapping"
             )));
         }
+        let rules = validate::message_rules(&*descriptor.options)?;
         let mut properties = Map::new();
         let mut required_fields = Vec::new();
         let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
@@ -192,7 +193,7 @@ impl<'a> Generator<'a> {
             }
             let path = format!("{name}.{proto_name}");
             let Property { mut schema, required } =
-                self.property(info, field, validation, &path)?;
+                self.property(info, field, validation, &rules.value, &path)?;
             if required {
                 required_fields.push(field_name.clone());
             }
@@ -227,7 +228,6 @@ impl<'a> Generator<'a> {
                 ),
             );
         }
-        let rules = validate::message_rules(&*descriptor.options)?;
         if validation == ValidationMode::Enabled {
             self.apply_message_rules(&rules, &field_names, &mut schema, name)?;
         }
@@ -245,16 +245,28 @@ impl<'a> Generator<'a> {
         info: &MessageInfo<'_>,
         field: &FieldDescriptorProto,
         validation: ValidationMode,
+        message: &validate::MessageRules,
         path: &str,
     ) -> Result<Property, GenerateError> {
         let mut schema = self.field(field, validation)?;
-        let rules = validate::field_rules(&*field.options)?;
+        let mut rules = validate::field_rules(&*field.options)?;
         let presence = field_presence(info, field);
         if validation == ValidationMode::Disabled || rules.is_empty() {
             return Ok(Property {
                 schema,
                 required: presence == FieldPresence::LegacyRequired,
             });
+        }
+        // A message oneof ignores unset members unless the field overrides it.
+        if rules.value.ignore.is_none()
+            && message.oneof.iter().any(|group| {
+                group
+                    .fields
+                    .iter()
+                    .any(|name| Some(name) == field.name.as_ref())
+            })
+        {
+            rules.value.ignore = Some(validate::Ignore::IfZeroValue);
         }
         let required_by_rule =
             self.apply_field_rules(field, &rules, &mut schema, path, presence)?;

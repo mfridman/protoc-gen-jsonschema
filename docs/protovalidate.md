@@ -45,6 +45,9 @@ For example, an integer map key uses the JSON string `"0"` for zero.
 `IGNORE_ALWAYS` also bypasses validation rules on referenced messages.
 Intrinsic ProtoJSON types and ordinary oneof constraints still apply.
 
+A message-level `oneof` ignores unset members unless a field sets its own `ignore` rule.
+For example, a string length rule on one member does not require that member when another member is set.
+
 Repeated elements and map entries are already present. Their `required` rules do not reject zero values.
 
 ## Limits

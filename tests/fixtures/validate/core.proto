@@ -117,3 +117,9 @@ message IgnoredZeros {
     values: { ignore: IGNORE_IF_ZERO_VALUE, int64: { gt: 1 } }
   }];
 }
+
+message ImplicitChoice {
+  option (buf.validate.message).oneof = { fields: ["name", "enabled"], required: true };
+  string name = 1 [(buf.validate.field).string.min_len = 2];
+  bool enabled = 2 [(buf.validate.field).bool.const = true];
+}
