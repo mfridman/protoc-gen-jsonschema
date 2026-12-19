@@ -18,7 +18,9 @@ The schema generator indexes descriptors and translates Protobuf types and valid
 
 ## Checks
 
-Install Rust, Go, protoc, Buf, and Python 3. Then run the full suite.
+Install Rust, Go, protoc, Buf, and Python 3.
+Use versions of Buf and protoc that support Edition 2026 and `google/protobuf/json_options.proto`.
+Run the full suite from the repository root.
 
 ```sh
 bash scripts/check.sh

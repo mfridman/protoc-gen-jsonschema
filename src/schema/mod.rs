@@ -1,5 +1,6 @@
 //! JSON Schema Draft 2020-12 for emitted ProtoJSON.
 
+mod edition;
 mod index;
 mod integer;
 mod protovalidate;
@@ -47,7 +48,7 @@ pub fn generate(request: &Request) -> Result<Response, GenerateError> {
         }
     };
     for file in request.files_to_generate() {
-        index::check_syntax(file)?;
+        edition::check_syntax(file)?;
     }
     let index = Index::new(request)?;
     let generator = Generator { index: &index, unsupported };
@@ -55,7 +56,10 @@ pub fn generate(request: &Request) -> Result<Response, GenerateError> {
         request.raw().file_to_generate.iter().map(String::as_str).collect();
     let mut response = Response::default();
     response.support_proto3_optional();
-    response.support_editions(Edition::Edition2023, Edition::Edition2024);
+    response.support_edition_numbers(
+        Edition::Edition2023 as i32,
+        edition::EDITION_2026,
+    );
     for (name, info) in &index.messages {
         if info.descriptor.options.map_entry.unwrap_or(false)
             || !targets.contains(info.file.name.as_deref().unwrap_or_default())
@@ -152,7 +156,7 @@ impl<'a> Generator<'a> {
         let info = self.index.messages.get(name).ok_or_else(|| {
             GenerateError::new(format!("unresolved message: {name}"))
         })?;
-        index::check_syntax(info.file)?;
+        edition::check_syntax(info.file)?;
         let descriptor = info.descriptor;
         if !descriptor.extension.is_empty()
             || !descriptor.extension_range.is_empty()
@@ -385,7 +389,7 @@ impl<'a> Generator<'a> {
         let mut names = Vec::new();
         for value in &info.descriptor.value {
             if numbers.insert(value.number.unwrap_or(0)) {
-                names.push(value.name.as_deref().unwrap_or_default());
+                names.push(edition::enum_json_name(value)?);
             }
         }
         if defined_only || info.features.enum_type == EnumType::Closed {
@@ -409,13 +413,17 @@ impl<'a> Generator<'a> {
             .enums
             .get(type_name(field)?)
             .ok_or_else(|| GenerateError::new("unresolved enum"))?;
-        Ok(info
+        match info
             .descriptor
             .value
             .iter()
             .find(|value| i64::from(value.number.unwrap_or(0)) == number)
-            .map(|value| json!(value.name.as_deref().unwrap_or_default()))
-            .unwrap_or_else(|| json!(number)))
+        {
+            Some(value) => {
+                Ok(Value::String(edition::enum_json_name(value)?.into_owned()))
+            }
+            None => Ok(json!(number)),
+        }
     }
 
     fn map_entry(

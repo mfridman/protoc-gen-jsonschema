@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-use buffa::{ExtensionSet, Message, UnknownFieldData};
+use buffa::{ExtensionSet, Message, UnknownField, UnknownFieldData};
 use protoc_gen_jsonschema::{plugin::Request, schema};
 use serde_json::{Value, json};
 
@@ -251,6 +251,99 @@ fn editions_resolve_presence_and_closed_enums() {
     accepts(
         &validator(&current, "fixture.current.v1.Current"),
         &[json!({"name":""})],
+    );
+}
+
+#[test]
+fn edition_2026_enum_strings() {
+    let schemas = schemas("editions", "enum_json.proto");
+    let user = validator(&schemas, "fixture.json.v1.User");
+    accepts(
+        &user,
+        &[
+            json!({
+                "status": "active",
+                "history": ["unspecified", "", "STATUS_OTHER"],
+                "byName": {"abc": "active"},
+            }),
+            json!({"status":42}),
+        ],
+    );
+    rejects(
+        &user,
+        &[
+            json!({"status":"STATUS_ACTIVE"}),
+            json!({"status":"STATUS_ENABLED"}),
+            json!({"status":1}),
+            json!({"history":["STATUS_EMPTY"]}),
+            json!({"byName":{"abc":"STATUS_ACTIVE"}}),
+        ],
+    );
+
+    let rules = validator(&schemas, "fixture.json.v1.Rules");
+    accepts(
+        &rules,
+        &[
+            json!({}),
+            json!({
+                "fixed": "active",
+                "allowed": "active",
+                "denied": "",
+                "known": "active",
+                "implicit": "unspecified",
+            }),
+            json!({"allowed":"STATUS_OTHER"}),
+        ],
+    );
+    rejects(
+        &rules,
+        &[
+            json!({"fixed":"STATUS_OTHER"}),
+            json!({"allowed":""}),
+            json!({"denied":"active"}),
+            json!({"known":42}),
+            json!({"implicit":"active"}),
+        ],
+    );
+    let schema = &schemas["fixture.json.v1.Rules.schema.json"];
+    let properties = &schema["$defs"]["fixture.json.v1.Rules"]["properties"];
+    assert_eq!(properties["allowed"]["examples"], json!(["active"]));
+}
+
+#[test]
+fn rejects_unknown_editions() {
+    let mut raw = compile("editions", "current.proto");
+    let file = &mut raw.proto_file[0];
+    file.edition = None;
+    file.unknown_fields_mut().push(UnknownField {
+        number: 14,
+        data: UnknownFieldData::Varint(1003),
+    });
+    let error = schema::generate(&Request::new(raw).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("only proto3"), "{error}");
+}
+
+#[test]
+fn rejects_malformed_enum_json_strings() {
+    let mut raw = compile("editions", "enum_json.proto");
+    let file = raw
+        .proto_file
+        .iter_mut()
+        .find(|file| file.name.as_deref() == Some("enum_json.proto"))
+        .unwrap();
+    let value = &mut file.enum_type[0].value[1];
+    let options = value.options.as_option_mut().unwrap();
+    options.unknown_fields_mut().clear();
+    options.unknown_fields_mut().push(UnknownField {
+        number: 998,
+        data: UnknownFieldData::LengthDelimited(vec![0x0a, 1, 0xff]),
+    });
+    let error = schema::generate(&Request::new(raw).unwrap()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("STATUS_ACTIVE: invalid (pb.enumvalue.json)"),
+        "{error}"
     );
 }
 

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use buffa_descriptor::features::{self, ResolvedFeatures};
 
 use crate::plugin::descriptor::{
-    DescriptorProto, Edition, EnumDescriptorProto, FileDescriptorProto,
+    DescriptorProto, EnumDescriptorProto, FileDescriptorProto,
 };
 use crate::plugin::{GenerateError, Request};
 
@@ -30,7 +30,7 @@ impl<'a> Index<'a> {
             Self { messages: BTreeMap::new(), enums: BTreeMap::new() };
         for file in request.files() {
             let prefix = file.package.as_deref().unwrap_or_default();
-            let features = features::for_file(file);
+            let features = super::edition::file_features(file);
             for (i, message) in file.message_type.iter().enumerate() {
                 index.message(
                     file,
@@ -120,20 +120,6 @@ pub fn qualify(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| GenerateError::new("declaration has no name"))?;
     Ok(if parent.is_empty() { name.into() } else { format!("{parent}.{name}") })
-}
-
-pub fn check_syntax(file: &FileDescriptorProto) -> Result<(), GenerateError> {
-    match (file.syntax.as_deref(), file.edition) {
-        (Some("proto3"), _) => Ok(()),
-        (
-            Some("editions"),
-            Some(Edition::Edition2023 | Edition::Edition2024),
-        ) => Ok(()),
-        _ => Err(GenerateError::new(format!(
-            "{}: only proto3 and Editions 2023/2024 are supported",
-            file.name.as_deref().unwrap_or("<unnamed>")
-        ))),
-    }
 }
 
 pub fn description(file: &FileDescriptorProto, path: &[i32]) -> Option<String> {

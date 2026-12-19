@@ -41,9 +41,17 @@ impl Response {
 
     /// Declare the supported Protobuf Edition range.
     pub fn support_editions(&mut self, minimum: Edition, maximum: Edition) {
+        self.support_edition_numbers(minimum as i32, maximum as i32);
+    }
+
+    pub(crate) fn support_edition_numbers(
+        &mut self,
+        minimum: i32,
+        maximum: i32,
+    ) {
         *self.raw.supported_features.get_or_insert(0) |= 2;
-        self.raw.minimum_edition = Some(minimum as i32);
-        self.raw.maximum_edition = Some(maximum as i32);
+        self.raw.minimum_edition = Some(minimum);
+        self.raw.maximum_edition = Some(maximum);
     }
 
     /// Add a complete output file. The runner checks its path and uniqueness.

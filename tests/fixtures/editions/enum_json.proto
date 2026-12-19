@@ -1,0 +1,32 @@
+edition = "2026";
+
+package fixture.json.v1;
+
+import option "buf/validate/validate.proto";
+import option "google/protobuf/json_options.proto";
+
+enum Status {
+  option allow_alias = true;
+  STATUS_UNSPECIFIED = 0 [(pb.enumvalue.json).string = "unspecified"];
+  STATUS_ACTIVE = 1 [(pb.enumvalue.json).string = "active"];
+  STATUS_ENABLED = 1 [(pb.enumvalue.json).string = "active"];
+  STATUS_EMPTY = 2 [(pb.enumvalue.json).string = ""];
+  STATUS_OTHER = 3;
+}
+
+message User {
+  Status status = 1;
+  repeated Status history = 2;
+  map<string, Status> by_name = 3;
+}
+
+message Rules {
+  Status fixed = 1 [(buf.validate.field).enum.const = 1];
+  Status allowed = 2 [(buf.validate.field).enum = { in: [1, 3], example: 1 }];
+  Status denied = 3 [(buf.validate.field).enum.not_in = 1];
+  Status known = 4 [(buf.validate.field).enum.defined_only = true];
+  Status implicit = 5 [
+    features.field_presence = IMPLICIT,
+    (buf.validate.field).enum.const = 0
+  ];
+}

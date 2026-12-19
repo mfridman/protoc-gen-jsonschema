@@ -1,6 +1,6 @@
 # Generate JSON Schema
 
-The plugin supports proto3 and Protobuf Editions 2023 and 2024.
+The plugin supports proto3 and Protobuf Editions 2023, 2024, and 2026.
 It rejects proto2 generation targets but accepts proto2 option definitions as dependencies.
 
 Install the plugin with the command in the [README](../README.md).
@@ -25,6 +25,32 @@ The schemas describe standard ProtoJSON output. Parsers can accept additional in
 
 For `Any`, the schema checks the outer object and type URL constraints only.
 For timestamps, enable format assertions in your validator to enforce `format: date-time`.
+
+## Custom enum strings in Edition 2026
+
+Use `(pb.enumvalue.json).string` to specify the JSON string for an enum value.
+Save this example as `user.proto` and run `buf generate user.proto` with the [README configuration](../README.md).
+
+```proto
+edition = "2026";
+
+package example.v1;
+
+import option "google/protobuf/json_options.proto";
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_ACTIVE = 1 [(pb.enumvalue.json).string = "active"];
+}
+
+message User {
+  Status status = 1;
+}
+```
+
+The schema accepts `{"status":"active"}` and rejects `{"status":"STATUS_ACTIVE"}`.
+Values without a custom string keep their Protobuf names.
+The plugin also uses custom strings in Protovalidate constraints and examples.
 
 ## Protovalidate with Buf
 
