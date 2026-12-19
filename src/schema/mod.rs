@@ -258,7 +258,7 @@ impl<'a> Generator<'a> {
                 oneof(
                     &names,
                     validation == ValidationMode::Enabled
-                        && rule.value["required"] == true,
+                        && rule.value.required == Some(true),
                 ),
             );
         }

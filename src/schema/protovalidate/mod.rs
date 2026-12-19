@@ -1,5 +1,6 @@
 //! Map Protovalidate rules to constraints on emitted ProtoJSON.
 
+mod collections;
 mod formats;
 
 use std::collections::BTreeMap;
@@ -17,12 +18,26 @@ use crate::plugin::{
         field_descriptor_proto::{Label, Type},
     },
 };
-use crate::validate::Rules;
+use crate::validate::{
+    FieldRules, Ignore, MessageRules, Rule, RuleType, Rules,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarTarget {
+    Field,
+    Element,
+    MapKey,
+}
+
+fn to_json(value: impl serde::Serialize) -> Result<Value, GenerateError> {
+    serde_json::to_value(value)
+        .map_err(|error| GenerateError::new(error.to_string()))
+}
 
 impl Generator<'_> {
-    pub(super) fn check_unknown(
+    pub(super) fn check_unknown<T>(
         &self,
-        rules: &Rules,
+        rules: &Rules<T>,
         schema: &mut Value,
         path: &str,
     ) -> Result<(), GenerateError> {
@@ -66,44 +81,66 @@ impl Generator<'_> {
 
     pub(super) fn apply_message_rules(
         &self,
-        rules: &Rules,
+        rules: &Rules<MessageRules>,
         fields: &BTreeMap<String, String>,
         schema: &mut Value,
         path: &str,
     ) -> Result<(), GenerateError> {
         self.check_unknown(rules, schema, path)?;
-        for (key, value) in object(&rules.value)? {
-            if key == "oneof" {
-                for group in array(value)? {
-                    let mut names = Vec::new();
-                    for field in array(&group["fields"])? {
-                        let name = field.as_str().ok_or_else(|| {
-                            GenerateError::new("invalid message oneof field")
-                        })?;
-                        names.push(
-                            fields
-                                .get(name)
-                                .ok_or_else(|| {
-                                    GenerateError::new(format!(
-                                        "{path}: unknown message oneof field {name}"
-                                    ))
-                                })?
-                                .clone(),
-                        );
-                    }
-                    if names.is_empty() {
-                        return Err(GenerateError::new(format!(
-                            "{path}: empty message oneof rule"
-                        )));
-                    }
-                    add_constraint(
-                        schema,
-                        oneof(&names, group["required"] == true),
-                    );
-                }
-            } else {
-                self.unmapped(schema, path, &format!("message.{key}"), value)?;
+        let rules = &rules.value;
+        self.cel_rules(
+            &rules.cel,
+            &rules.cel_expression,
+            "message.",
+            schema,
+            path,
+        )?;
+        for group in &rules.oneof {
+            if group.fields.is_empty() {
+                // Preserve the diagnostic for a missing list of field names.
+                return Err(GenerateError::new(
+                    "Protovalidate rule must be an array",
+                ));
             }
+            let names = group
+                .fields
+                .iter()
+                .map(|name| {
+                    fields.get(name).cloned().ok_or_else(|| {
+                        GenerateError::new(format!(
+                            "{path}: unknown message oneof field {name}"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            add_constraint(schema, oneof(&names, group.required == Some(true)));
+        }
+        Ok(())
+    }
+
+    fn cel_rules(
+        &self,
+        cel: &[Rule],
+        expressions: &[String],
+        prefix: &str,
+        schema: &mut Value,
+        path: &str,
+    ) -> Result<(), GenerateError> {
+        if !cel.is_empty() {
+            self.unmapped(
+                schema,
+                path,
+                &format!("{prefix}cel"),
+                &to_json(cel)?,
+            )?;
+        }
+        if !expressions.is_empty() {
+            self.unmapped(
+                schema,
+                path,
+                &format!("{prefix}celExpression"),
+                &json!(expressions),
+            )?;
         }
         Ok(())
     }
@@ -111,302 +148,189 @@ impl Generator<'_> {
     pub(super) fn apply_field_rules(
         &self,
         field: &FieldDescriptorProto,
-        rules: &Rules,
+        rules: &Rules<FieldRules>,
         schema: &mut Value,
         path: &str,
         explicit: bool,
     ) -> Result<bool, GenerateError> {
-        if rules.value["ignore"] != "IGNORE_ALWAYS" {
-            self.check_unknown(rules, schema, path)?;
+        if rules.is_empty() {
+            return Ok(false);
         }
-        self.apply_value(field, &rules.value, schema, path, explicit)
-    }
-
-    fn apply_value(
-        &self,
-        field: &FieldDescriptorProto,
-        rules: &Value,
-        schema: &mut Value,
-        path: &str,
-        explicit: bool,
-    ) -> Result<bool, GenerateError> {
-        let required = rules["required"] == true;
-        let ignore = rules["ignore"].as_str().unwrap_or("IGNORE_UNSPECIFIED");
-        if ignore == "IGNORE_ALWAYS" {
+        self.check_unknown(rules, schema, path)?;
+        let rules = &rules.value;
+        if rules.ignore == Some(Ignore::Always) {
             *schema = self.field(field, ValidationMode::Disabled)?;
             return Ok(false);
         }
-        if type_name(field).ok() == Some("google.protobuf.NullValue")
-            && (rules.get("enum").is_some() || required && !explicit)
-        {
-            self.unmapped(schema, path, "constraints on NullValue", rules)?;
+        let required = rules.required == Some(true);
+        if self.unmapped_null(
+            field,
+            rules,
+            required && !explicit,
+            schema,
+            path,
+        )? {
             return Ok(false);
         }
-        let original = schema.clone();
-        for (kind, value) in object(rules)? {
-            match kind.as_str() {
-                "required" | "ignore" => {}
-                "cel" | "celExpression" => {
-                    self.unmapped(schema, path, kind, value)?
-                }
-                "repeated" => {
-                    if field.label != Some(Label::Repeated)
-                        || self.map_entry(field).is_some()
-                    {
-                        return Err(mismatch(path, kind));
-                    }
-                    for (rule, value) in object(value)? {
-                        match rule.as_str() {
-                            "minItems" | "maxItems" => add_constraint(
-                                schema,
-                                json!({rule:count(value)?}),
-                            ),
-                            "unique" => {
-                                let float_kind = match field.r#type {
-                                    Some(Type::Float) => Some("float"),
-                                    Some(Type::Double) => Some("double"),
-                                    _ => None,
-                                };
-                                let repeated_rules = &rules["repeated"];
-                                let finite = float_kind.is_some_and(|kind| {
-                                    repeated_rules["items"][kind]["finite"]
-                                        == true
-                                        && repeated_rules["items"]["ignore"]
-                                            != "IGNORE_ALWAYS"
-                                });
-                                if value == true
-                                    && float_kind.is_some()
-                                    && !finite
-                                {
-                                    self.unmapped(
-                                        schema,
-                                        path,
-                                        "repeated.unique for floats without finite items",
-                                        value,
-                                    )?;
-                                } else {
-                                    add_constraint(
-                                        schema,
-                                        json!({"uniqueItems":value}),
-                                    );
-                                }
-                            }
-                            "items" => {
-                                let mut item = self
-                                    .singular(field, ValidationMode::Enabled)?;
-                                let mut element = field.clone();
-                                element.label = Some(Label::Optional);
-                                self.apply_value(
-                                    &element,
-                                    value,
-                                    &mut item,
-                                    &format!("{path}[]"),
-                                    true,
-                                )?;
-                                annotate(schema, "items", item);
-                            }
-                            _ => self.unmapped(
-                                schema,
-                                path,
-                                &format!("repeated.{rule}"),
-                                value,
-                            )?,
-                        }
-                    }
-                }
-                "map" => {
-                    let entry = self
-                        .map_entry(field)
-                        .ok_or_else(|| mismatch(path, kind))?;
-                    for (rule, value) in object(value)? {
-                        match rule.as_str() {
-                            "minPairs" => add_constraint(
-                                schema,
-                                json!({"minProperties":count(value)?}),
-                            ),
-                            "maxPairs" => add_constraint(
-                                schema,
-                                json!({"maxProperties":count(value)?}),
-                            ),
-                            "keys" | "values" => {
-                                let number = if rule == "keys" { 1 } else { 2 };
-                                let item = entry
-                                    .field
-                                    .iter()
-                                    .find(|field| field.number == Some(number))
-                                    .ok_or_else(|| mismatch(path, rule))?;
-                                let item_schema = if rule == "keys" {
-                                    self.map_key_rules(
-                                        item,
-                                        value,
-                                        &format!("{path}.keys"),
-                                    )?
-                                } else {
-                                    let mut item_schema = self.singular(
-                                        item,
-                                        ValidationMode::Enabled,
-                                    )?;
-                                    self.apply_value(
-                                        item,
-                                        value,
-                                        &mut item_schema,
-                                        &format!("{path}.values"),
-                                        true,
-                                    )?;
-                                    item_schema
-                                };
-                                annotate(
-                                    schema,
-                                    if rule == "keys" {
-                                        "propertyNames"
-                                    } else {
-                                        "additionalProperties"
-                                    },
-                                    item_schema,
-                                );
-                            }
-                            _ => self.unmapped(
-                                schema,
-                                path,
-                                &format!("map.{rule}"),
-                                value,
-                            )?,
-                        }
-                    }
-                }
-                kind => {
-                    let expected = rule_type(field);
-                    if expected != kind || field.label == Some(Label::Repeated)
-                    {
-                        return Err(mismatch(path, kind));
-                    }
-                    match kind {
-                        "int32" | "sint32" | "sfixed32" | "uint32"
-                        | "fixed32" | "int64" | "sint64" | "sfixed64"
-                        | "uint64" | "fixed64" => {
-                            self.integer_rules(kind, value, schema, path)?
-                        }
-                        "float" => self.float_rules(
-                            &normalize_float32(value),
-                            schema,
-                            path,
-                        )?,
-                        "double" => self.float_rules(value, schema, path)?,
-                        "string" => self.string_rules(value, schema, path)?,
-                        "enum" => {
-                            self.enum_rules(field, value, schema, path)?
-                        }
-                        "bool" => {
-                            self.simple_rules(kind, value, schema, path)?
-                        }
-                        "bytes" => self.bytes_rules(value, schema, path)?,
-                        "any" => {
-                            for (rule, values) in object(value)? {
-                                match rule.as_str() {
-                                    "in" => add_constraint(
-                                        schema,
-                                        json!({"properties":{"@type":{"enum":values}}}),
-                                    ),
-                                    "notIn" => add_constraint(
-                                        schema,
-                                        json!({"properties":{"@type":{"not":{"enum":values}}}}),
-                                    ),
-                                    _ => self.unmapped(
-                                        schema,
-                                        path,
-                                        &format!("any.{rule}"),
-                                        values,
-                                    )?,
-                                }
-                            }
-                        }
-                        "duration" | "timestamp" => {
-                            self.simple_rules(kind, value, schema, path)?
-                        }
-                        _ => self.unmapped(schema, path, kind, value)?,
-                    }
-                }
-            }
-        }
+        let original = (!explicit && rules.ignore == Some(Ignore::IfZeroValue))
+            .then(|| schema.clone());
+        self.apply_constraints(field, rules, schema, path)?;
         if required && !explicit {
             add_constraint(
                 schema,
                 json!({"not":{"const": self.default_value(field)?}}),
             );
         }
-        match ignore {
-            "IGNORE_UNSPECIFIED" => {}
-            "IGNORE_IF_ZERO_VALUE" if !explicit => {
-                let constrained = schema.take();
-                *schema = json!({"anyOf":[{"allOf":[original,{"const":self.default_value(field)?}]},constrained]});
-            }
-            "IGNORE_IF_ZERO_VALUE" => {}
-            other => self.unmapped(schema, path, "ignore", &json!(other))?,
+        if let Some(original) = original {
+            let default = self.default_value(field)?;
+            let constrained = schema.take();
+            *schema = json!({"anyOf":[{"allOf":[original,{"const":default}]},constrained]});
         }
         Ok(required)
     }
 
-    fn map_key_rules(
+    fn unmapped_null(
         &self,
         field: &FieldDescriptorProto,
-        value: &Value,
+        rules: &FieldRules,
+        reject_default: bool,
+        schema: &mut Value,
         path: &str,
-    ) -> Result<Value, GenerateError> {
-        let mut schema = self.map_key(field)?;
-        if value["ignore"] == "IGNORE_ALWAYS" {
-            return Ok(schema);
-        }
-        let mut field = field.clone();
-        let mut rules = object(value)?.clone();
-        let expected = rule_type(&field).to_owned();
-        for key in object(value)?.keys() {
-            if !matches!(
-                key.as_str(),
-                "required" | "ignore" | "cel" | "celExpression"
-            ) && key != &expected
-            {
-                return Err(mismatch(path, key));
-            }
-        }
-        let wide = match field.r#type {
-            Some(Type::Int32) => Some((Type::Int64, "int64")),
-            Some(Type::Sint32) => Some((Type::Sint64, "sint64")),
-            Some(Type::Sfixed32) => Some((Type::Sfixed64, "sfixed64")),
-            Some(Type::Uint32) => Some((Type::Uint64, "uint64")),
-            Some(Type::Fixed32) => Some((Type::Fixed64, "fixed64")),
-            _ => None,
-        };
-        if let Some((kind, name)) = wide {
-            field.r#type = Some(kind);
-            if let Some(values) = rules.remove(&expected) {
-                rules.insert(name.to_owned(), stringify_numbers(&values));
-            }
-        }
-        if let (Some(Type::Bool), Some(values)) =
-            (field.r#type, rules.get_mut("bool"))
+    ) -> Result<bool, GenerateError> {
+        if !(reject_default || matches!(rules.r#type, Some(RuleType::Enum(_))))
+            || type_name(field).ok() != Some("google.protobuf.NullValue")
         {
-            for value in values
-                .as_object_mut()
-                .ok_or_else(|| mismatch(path, "bool"))?
-                .values_mut()
-            {
-                if let Some(values) = value.as_array_mut() {
-                    for value in values {
-                        *value = json!(value.to_string());
-                    }
-                } else {
-                    *value = json!(value.to_string());
+            return Ok(false);
+        }
+        self.unmapped(
+            schema,
+            path,
+            "constraints on NullValue",
+            &to_json(rules)?,
+        )?;
+        Ok(true)
+    }
+
+    fn apply_constraints(
+        &self,
+        field: &FieldDescriptorProto,
+        rules: &FieldRules,
+        schema: &mut Value,
+        path: &str,
+    ) -> Result<(), GenerateError> {
+        if matches!(
+            rules.r#type,
+            Some(RuleType::Repeated(_) | RuleType::Map(_))
+        ) {
+            self.cel_rules(
+                &rules.cel,
+                &rules.cel_expression,
+                "",
+                schema,
+                path,
+            )?;
+        }
+        match &rules.r#type {
+            Some(RuleType::Repeated(repeated)) => {
+                self.repeated_rules(field, repeated, schema, path)
+            }
+            Some(RuleType::Map(map)) => {
+                self.map_rules(field, map, schema, path)
+            }
+            _ => self.scalar_rules(
+                field,
+                rules,
+                ScalarTarget::Field,
+                schema,
+                path,
+            ),
+        }
+    }
+
+    fn scalar_rules(
+        &self,
+        field: &FieldDescriptorProto,
+        rules: &FieldRules,
+        target: ScalarTarget,
+        schema: &mut Value,
+        path: &str,
+    ) -> Result<(), GenerateError> {
+        // Keep the ProtoJSON representation for scalar bounds and annotations.
+        for (kind, value) in object(&to_json(rules)?)? {
+            match kind.as_str() {
+                "required" | "ignore" => continue,
+                "cel" | "celExpression" => {
+                    self.unmapped(schema, path, kind, value)?;
+                    continue;
                 }
+                _ => {}
+            }
+            if rule_type(field) != kind
+                || (target == ScalarTarget::Field
+                    && field.label == Some(Label::Repeated))
+            {
+                return Err(mismatch(path, kind));
+            }
+            if target == ScalarTarget::MapKey {
+                self.map_key_rules(kind, value, schema, path)?;
+            } else {
+                self.scalar_constraint(field, kind, value, schema, path)?;
             }
         }
-        self.apply_value(
-            &field,
-            &Value::Object(rules),
-            &mut schema,
-            path,
-            true,
-        )?;
-        Ok(schema)
+        Ok(())
+    }
+
+    fn scalar_constraint(
+        &self,
+        field: &FieldDescriptorProto,
+        kind: &str,
+        value: &Value,
+        schema: &mut Value,
+        path: &str,
+    ) -> Result<(), GenerateError> {
+        match kind {
+            "int32" | "sint32" | "sfixed32" | "uint32" | "fixed32"
+            | "int64" | "sint64" | "sfixed64" | "uint64" | "fixed64" => {
+                self.integer_rules(kind, value, schema, path)
+            }
+            "float" => {
+                self.float_rules(&normalize_float32(value), schema, path)
+            }
+            "double" => self.float_rules(value, schema, path),
+            "string" => self.string_rules(value, schema, path),
+            "enum" => self.enum_rules(field, value, schema, path),
+            "bool" | "duration" | "timestamp" => {
+                self.simple_rules(kind, value, schema, path)
+            }
+            "bytes" => self.bytes_rules(value, schema, path),
+            "any" => self.any_rules(value, schema, path),
+            _ => self.unmapped(schema, path, kind, value),
+        }
+    }
+
+    fn any_rules(
+        &self,
+        rules: &Value,
+        schema: &mut Value,
+        path: &str,
+    ) -> Result<(), GenerateError> {
+        for (rule, values) in object(rules)? {
+            let constraint = match rule.as_str() {
+                "in" => json!({"enum":values}),
+                "notIn" => json!({"not":{"enum":values}}),
+                _ => {
+                    self.unmapped(
+                        schema,
+                        path,
+                        &format!("any.{rule}"),
+                        values,
+                    )?;
+                    continue;
+                }
+            };
+            add_constraint(schema, json!({"properties":{"@type":constraint}}));
+        }
+        Ok(())
     }
 
     fn bytes_rules(
@@ -794,8 +718,8 @@ fn object(value: &Value) -> Result<&Map<String, Value>, GenerateError> {
         GenerateError::new("Protovalidate rules must be an object")
     })
 }
-fn array(value: &Value) -> Result<&Vec<Value>, GenerateError> {
-    value.as_array().ok_or_else(|| {
+fn array(value: &Value) -> Result<&[Value], GenerateError> {
+    value.as_array().map(Vec::as_slice).ok_or_else(|| {
         GenerateError::new("Protovalidate rule must be an array")
     })
 }
@@ -922,22 +846,6 @@ fn normalize_float32(value: &Value) -> Value {
             object
                 .iter()
                 .map(|(key, value)| (key.clone(), normalize_float32(value)))
-                .collect(),
-        ),
-        value => value.clone(),
-    }
-}
-
-fn stringify_numbers(value: &Value) -> Value {
-    match value {
-        Value::Number(number) => json!(number.to_string()),
-        Value::Array(values) => {
-            Value::Array(values.iter().map(stringify_numbers).collect())
-        }
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), stringify_numbers(value)))
                 .collect(),
         ),
         value => value.clone(),

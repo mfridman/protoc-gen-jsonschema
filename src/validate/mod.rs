@@ -13,20 +13,21 @@ mod generated {
 
 use base64::Engine;
 use buffa::{ExtensionSet, Message, UnknownFieldData};
-use serde::Serialize;
-use serde_json::Value;
+pub(crate) use generated::{
+    FieldRules, Ignore, MapRules, MessageRules, OneofRules, RepeatedRules,
+    Rule, field_rules::Type as RuleType,
+};
 
 use crate::plugin::GenerateError;
 
-pub(crate) struct Rules {
-    pub value: Value,
+pub(crate) struct Rules<T> {
+    pub value: T,
     pub unknown: Vec<(String, String)>,
 }
 
-impl Rules {
+impl Rules<FieldRules> {
     pub fn is_empty(&self) -> bool {
-        self.unknown.is_empty()
-            && self.value.as_object().is_some_and(|object| object.is_empty())
+        self.unknown.is_empty() && self.value == FieldRules::default()
     }
 }
 
@@ -70,54 +71,43 @@ fn unknown(
     }
 }
 
-fn rules(
-    value: &impl Serialize,
-    unknown: Vec<(String, String)>,
-) -> Result<Rules, GenerateError> {
-    Ok(Rules {
-        value: serde_json::to_value(value)
-            .map_err(|error| GenerateError::new(error.to_string()))?,
-        unknown,
-    })
-}
-
 pub(crate) fn field_rules(
     options: &impl ExtensionSet,
-) -> Result<Rules, GenerateError> {
-    let value: generated::FieldRules = decode(options)?;
+) -> Result<Rules<FieldRules>, GenerateError> {
+    let value: FieldRules = decode(options)?;
     let mut unknowns = Vec::new();
     field_unknown(&value, "field", &mut unknowns);
-    rules(&value, unknowns)
+    Ok(Rules { value, unknown: unknowns })
 }
 
 pub(crate) fn message_rules(
     options: &impl ExtensionSet,
-) -> Result<Rules, GenerateError> {
-    let value: generated::MessageRules = decode(options)?;
+) -> Result<Rules<MessageRules>, GenerateError> {
+    let value: MessageRules = decode(options)?;
     let mut unknowns = Vec::new();
     unknown(&value, "message", &mut unknowns);
     for group in &value.oneof {
         unknown(group, "message.oneof", &mut unknowns);
     }
-    rules(&value, unknowns)
+    Ok(Rules { value, unknown: unknowns })
 }
 
 pub(crate) fn oneof_rules(
     options: &impl ExtensionSet,
-) -> Result<Rules, GenerateError> {
-    let value: generated::OneofRules = decode(options)?;
+) -> Result<Rules<OneofRules>, GenerateError> {
+    let value: OneofRules = decode(options)?;
     let mut unknowns = Vec::new();
     unknown(&value, "oneof", &mut unknowns);
-    rules(&value, unknowns)
+    Ok(Rules { value, unknown: unknowns })
 }
 
 fn field_unknown(
-    value: &generated::FieldRules,
+    value: &FieldRules,
     path: &str,
     output: &mut Vec<(String, String)>,
 ) {
     use generated::field_rules::Type;
-    if value.ignore == Some(generated::Ignore::IGNORE_ALWAYS) {
+    if value.ignore == Some(Ignore::Always) {
         return;
     }
     unknown(value, path, output);
