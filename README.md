@@ -1,7 +1,9 @@
 # protoc-gen-jsonschema
 
-Generate JSON Schema Draft 2020-12 from Protobuf messages with `protoc` or Buf.
-Each schema describes the JSON that a ProtoJSON serializer emits.
+Use [Buf](https://buf.build/) to generate JSON Schema Draft 2020-12 from Protobuf messages.
+Each schema describes the ProtoJSON output of one message.
+
+Install the plugin.
 
 ```sh
 cargo install --locked --git https://github.com/mfridman/protoc-gen-jsonschema \
@@ -20,12 +22,19 @@ message User {
 }
 ```
 
-Generate `example.v1.User.schema.json`.
+Save this configuration in `buf.gen.yaml` next to `user.proto`.
 
-```sh
-protoc --jsonschema_out=. user.proto
+```yaml
+version: v2
+plugins:
+  - local: protoc-gen-jsonschema
+    out: gen/jsonschema
 ```
 
-The schema uses the JSON field name `displayName`.
+```sh
+buf generate user.proto
+```
 
-[Usage and Buf setup](docs/usage.md) | [Protovalidate rules](docs/protovalidate.md) | [Development](docs/development.md)
+Buf writes `gen/jsonschema/example.v1.User.schema.json` with the JSON field name `displayName`.
+
+[Usage](docs/usage.md) | [Protovalidate rules](docs/protovalidate.md) | [Development](docs/development.md)
