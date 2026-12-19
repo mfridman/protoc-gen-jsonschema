@@ -5,6 +5,7 @@ mod formats;
 
 use std::collections::BTreeMap;
 
+use buffa_descriptor::features::FieldPresence;
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -151,11 +152,9 @@ impl Generator<'_> {
         rules: &Rules<FieldRules>,
         schema: &mut Value,
         path: &str,
-        explicit: bool,
+        presence: FieldPresence,
     ) -> Result<bool, GenerateError> {
-        if rules.is_empty() {
-            return Ok(false);
-        }
+        let implicit = presence == FieldPresence::Implicit;
         self.check_unknown(rules, schema, path)?;
         let rules = &rules.value;
         if rules.ignore == Some(Ignore::Always) {
@@ -166,16 +165,16 @@ impl Generator<'_> {
         if self.unmapped_null(
             field,
             rules,
-            required && !explicit,
+            required && implicit,
             schema,
             path,
         )? {
             return Ok(false);
         }
-        let original = (!explicit && rules.ignore == Some(Ignore::IfZeroValue))
+        let original = (implicit && rules.ignore == Some(Ignore::IfZeroValue))
             .then(|| schema.clone());
         self.apply_constraints(field, rules, schema, path)?;
-        if required && !explicit {
+        if required && implicit {
             add_constraint(
                 schema,
                 json!({"not":{"const": self.default_value(field)?}}),

@@ -74,6 +74,11 @@ struct Generator<'a> {
     unsupported: Unsupported,
 }
 
+struct Property {
+    schema: Value,
+    required: bool,
+}
+
 /// Whether a definition enforces Protovalidate rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ValidationMode {
@@ -155,7 +160,7 @@ impl<'a> Generator<'a> {
             )));
         }
         let mut properties = Map::new();
-        let mut required = Vec::new();
+        let mut required_fields = Vec::new();
         let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         let mut field_names = BTreeMap::new();
         for (i, field) in descriptor.field.iter().enumerate() {
@@ -185,51 +190,11 @@ impl<'a> Generator<'a> {
                     groups.entry(oneof).or_default().push(field_name.clone());
                 }
             }
-            let mut schema = self.field(field, validation)?;
             let path = format!("{name}.{proto_name}");
-            let rules = validate::field_rules(&*field.options)?;
-            let effective = field_features(info, field);
-            let repeated =
-                field.label == Some(field_descriptor_proto::Label::Repeated);
-            let explicit = !repeated
-                && (field.proto3_optional.unwrap_or(false)
-                    || field.oneof_index.is_some()
-                    || field.r#type
-                        == Some(field_descriptor_proto::Type::Message)
-                    || effective.field_presence != FieldPresence::Implicit);
-            let is_required = if validation == ValidationMode::Enabled {
-                self.apply_field_rules(
-                    field,
-                    &rules,
-                    &mut schema,
-                    &path,
-                    explicit,
-                )?
-            } else {
-                false
-            };
-            if is_required
-                || effective.field_presence == FieldPresence::LegacyRequired
-            {
-                required.push(field_name.clone());
-            } else if validation == ValidationMode::Enabled
-                && !explicit
-                && !rules.is_empty()
-            {
-                let default = self.default_value(field)?;
-                let mut default_schema = schema.clone();
-                remove_references(&mut default_schema);
-                let validator = jsonschema::options()
-                    .should_validate_formats(true)
-                    .build(&default_schema)
-                    .map_err(|e| {
-                        GenerateError::new(format!(
-                            "{path}: invalid generated constraint: {e}"
-                        ))
-                    })?;
-                if !validator.is_valid(&default) {
-                    required.push(field_name.clone());
-                }
+            let Property { mut schema, required } =
+                self.property(info, field, validation, &path)?;
+            if required {
+                required_fields.push(field_name.clone());
             }
             let mut source_path = info.path.clone();
             source_path.extend([2, i as i32]);
@@ -244,8 +209,8 @@ impl<'a> Generator<'a> {
             properties.insert(field_name, schema);
         }
         let mut schema = json!({"type":"object", "properties":properties, "additionalProperties":false});
-        if !required.is_empty() {
-            schema["required"] = json!(required);
+        if !required_fields.is_empty() {
+            schema["required"] = json!(required_fields);
         }
         for (i, names) in groups {
             let rule =
@@ -273,6 +238,35 @@ impl<'a> Generator<'a> {
             schema["deprecated"] = json!(true);
         }
         Ok(schema)
+    }
+
+    fn property(
+        &self,
+        info: &MessageInfo<'_>,
+        field: &FieldDescriptorProto,
+        validation: ValidationMode,
+        path: &str,
+    ) -> Result<Property, GenerateError> {
+        let mut schema = self.field(field, validation)?;
+        let rules = validate::field_rules(&*field.options)?;
+        let presence = field_presence(info, field);
+        if validation == ValidationMode::Disabled || rules.is_empty() {
+            return Ok(Property {
+                schema,
+                required: presence == FieldPresence::LegacyRequired,
+            });
+        }
+        let required_by_rule =
+            self.apply_field_rules(field, &rules, &mut schema, path, presence)?;
+        let required = match presence {
+            FieldPresence::LegacyRequired => true,
+            // An omitted implicit field has its default value.
+            FieldPresence::Implicit if !required_by_rule => {
+                !accepts_default(&schema, &self.default_value(field)?, path)?
+            }
+            _ => required_by_rule,
+        };
+        Ok(Property { schema, required })
     }
 
     fn field(
@@ -476,10 +470,28 @@ impl<'a> Generator<'a> {
     }
 }
 
-fn field_features(
+fn accepts_default(
+    schema: &Value,
+    default: &Value,
+    path: &str,
+) -> Result<bool, GenerateError> {
+    let mut schema = schema.clone();
+    remove_references(&mut schema);
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&schema)
+        .map_err(|error| {
+            GenerateError::new(format!(
+                "{path}: invalid generated constraint: {error}"
+            ))
+        })?;
+    Ok(validator.is_valid(default))
+}
+
+fn field_presence(
     info: &MessageInfo<'_>,
     field: &FieldDescriptorProto,
-) -> features::ResolvedFeatures {
+) -> FieldPresence {
     let parent = field
         .oneof_index
         .and_then(|index| usize::try_from(index).ok())
@@ -491,7 +503,21 @@ fn field_features(
             )
         })
         .unwrap_or(info.features);
-    features::resolve_child(&parent, features::field_features(field))
+    let features =
+        features::resolve_child(&parent, features::field_features(field));
+    if features.field_presence == FieldPresence::LegacyRequired {
+        return FieldPresence::LegacyRequired;
+    }
+    if field.label == Some(field_descriptor_proto::Label::Repeated) {
+        return FieldPresence::Implicit;
+    }
+    if field.proto3_optional.unwrap_or(false)
+        || field.oneof_index.is_some()
+        || field.r#type == Some(field_descriptor_proto::Type::Message)
+    {
+        return FieldPresence::Explicit;
+    }
+    features.field_presence
 }
 
 fn type_name(field: &FieldDescriptorProto) -> Result<&str, GenerateError> {
