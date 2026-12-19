@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -68,6 +69,10 @@ func run() error {
 		}
 		entry := result{Value: encoded, Valid: validation == nil}
 		if validation != nil {
+			var violation *protovalidate.ValidationError
+			if !errors.As(validation, &violation) {
+				return fmt.Errorf("validate %s: %w", item.Message, validation)
+			}
 			entry.Error = validation.Error()
 		}
 		results = append(results, entry)
