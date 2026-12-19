@@ -1,0 +1,19 @@
+syntax = "proto2";
+
+package fixture.legacy.v1;
+
+enum State {
+  STATE_READY = 1;
+  STATE_FAILED = 2;
+}
+
+message Record {
+  required string name = 1;
+  optional int32 count = 2 [default = 7];
+  optional State state = 3 [default = STATE_READY];
+  repeated string tags = 4;
+  oneof choice {
+    string text = 5;
+    int64 number = 6;
+  }
+}

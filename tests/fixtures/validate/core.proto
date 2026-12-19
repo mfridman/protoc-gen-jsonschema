@@ -1,0 +1,99 @@
+syntax = "proto3";
+package fixture.validate.v1;
+
+import "buf/validate/validate.proto";
+
+message User {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+  string name = 2 [(buf.validate.field).string = { min_len: 1, max_len: 20 }];
+  int32 age = 3 [(buf.validate.field).int32 = { gte: 18, lte: 120 }];
+  int64 quota = 4 [(buf.validate.field).int64 = { gte: 9007199254740993, lte: 9223372036854775807 }];
+  repeated string labels = 5 [(buf.validate.field).repeated = {
+    min_items: 1, max_items: 3, unique: true, items: { string: { min_len: 1 } }
+  }];
+  map<string, int32> scores = 6 [(buf.validate.field).map = {
+    min_pairs: 1, keys: { string: { prefix: "score_" } }, values: { int32: { gte: 0, lte: 100 } }
+  }];
+  optional bool enabled = 7 [(buf.validate.field).required = true];
+  oneof contact {
+    option (buf.validate.oneof).required = true;
+    string phone = 8;
+    string address = 9;
+  }
+}
+
+message Defaults {
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+  int32 positive = 2 [(buf.validate.field).int32.gt = 0];
+  optional string optional_name = 3 [(buf.validate.field).string.min_len = 1];
+  string ignored = 4 [(buf.validate.field) = { ignore: IGNORE_IF_ZERO_VALUE, string: { min_len: 3 } }];
+  optional string explicit_ignored = 5 [(buf.validate.field) = { ignore: IGNORE_IF_ZERO_VALUE, string: { min_len: 3 } }];
+}
+
+message Required {
+  int32 count = 1 [(buf.validate.field).required = true];
+  repeated string labels = 2 [(buf.validate.field).required = true];
+  repeated int32 values = 3 [(buf.validate.field).repeated.items.required = true];
+}
+
+message Range {
+  optional int64 signed_value = 1 [(buf.validate.field).int64 = { gte: -12, lte: 27 }];
+  optional uint64 unsigned_value = 2 [(buf.validate.field).uint64 = { gt: 18446744073709551613 }];
+  optional int32 outside = 3 [(buf.validate.field).int32 = { lt: 5, gt: 10 }];
+  optional double finite = 4 [(buf.validate.field).double.finite = true];
+  optional double positive = 5 [(buf.validate.field).double.gt = 0];
+}
+
+message Strings {
+  optional string text = 1 [(buf.validate.field).string = { prefix: "a.", suffix: "z", not_contains: "bad" }];
+  optional string pattern = 2 [(buf.validate.field).string.pattern = "^[a-z]+$" ];
+  optional string choices = 3 [(buf.validate.field).string = { in: ["a", "b"], not_in: ["b"] }];
+  optional string any_char = 4 [(buf.validate.field).string.pattern = "^.$"];
+  optional string literal = 5 [(buf.validate.field).string.prefix = "a#&~-"];
+}
+
+enum State { STATE_UNSPECIFIED = 0; STATE_READY = 1; STATE_FAILED = 2; }
+message Enums {
+  optional State state = 1 [(buf.validate.field).enum = { defined_only: true, not_in: [0] }];
+}
+
+message Choice {
+  option (buf.validate.message).oneof = { fields: ["first", "second"], required: true };
+  optional string first = 1;
+  optional int32 second = 2;
+}
+
+message Child { string name = 1 [(buf.validate.field).string.min_len = 1]; }
+message Ignored {
+  Child child = 1 [(buf.validate.field).ignore = IGNORE_ALWAYS];
+  repeated Child children = 2 [(buf.validate.field).repeated.items.ignore = IGNORE_ALWAYS];
+  Child checked = 3;
+}
+
+message Formats {
+  optional string email = 1 [(buf.validate.field).string.email = true];
+  optional string hostname = 2 [(buf.validate.field).string.hostname = true];
+  optional string ip = 3 [(buf.validate.field).string.ip = true];
+  optional string ipv4 = 4 [(buf.validate.field).string.ipv4 = true];
+  optional string ipv6 = 5 [(buf.validate.field).string.ipv6 = true];
+}
+
+message FloatPoint {
+  optional float value = 1 [(buf.validate.field).float.const = 0.1];
+}
+message FloatSpecial {
+  optional double constant = 1 [(buf.validate.field).double.const = nan];
+  optional double member = 2 [(buf.validate.field).double = { in: [nan, inf, 2.0] }];
+  optional double excluded = 3 [(buf.validate.field).double = { not_in: [nan, inf] }];
+  repeated double unique = 4 [(buf.validate.field).repeated = { unique: true, items: { double: { finite: true } } }];
+}
+
+message Bytes {
+  optional bytes exact = 1 [(buf.validate.field).bytes.len = 2];
+  optional bytes bounded = 2 [(buf.validate.field).bytes = { min_len: 1, max_len: 4 }];
+}
+message MapKeys {
+  map<int32, string> signed_keys = 1 [(buf.validate.field).map.keys.int32 = { gte: -2, lte: 3 }];
+  map<uint64, string> wide_keys = 2 [(buf.validate.field).map.keys.uint64.gt = 9007199254740993];
+  map<bool, string> bool_keys = 3 [(buf.validate.field).map.keys.bool.const = true];
+}

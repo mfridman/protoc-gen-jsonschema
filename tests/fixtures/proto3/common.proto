@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package fixture.common.v1;
+
+// An imported message.
+message Imported {
+  string display_name = 1;
+}

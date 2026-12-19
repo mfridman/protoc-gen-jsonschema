@@ -1,0 +1,9 @@
+[package]
+name = "generate-rules"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+buffa-build = "=0.9.2"

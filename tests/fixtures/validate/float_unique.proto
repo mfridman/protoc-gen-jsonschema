@@ -1,0 +1,6 @@
+syntax = "proto3";
+package fixture.unsupported.v1;
+import "buf/validate/validate.proto";
+message FloatUnique {
+  repeated double values = 1 [(buf.validate.field).repeated.unique = true];
+}

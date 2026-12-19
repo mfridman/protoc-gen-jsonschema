@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package fixture.core.v1;
+
+import "common.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+// Every scalar type.
+message Scalars {
+  double double_value = 1;
+  float float_value = 2;
+  int64 int64_value = 3;
+  uint64 uint64_value = 4;
+  int32 int32_value = 5;
+  fixed64 fixed64_value = 6;
+  fixed32 fixed32_value = 7;
+  bool bool_value = 8;
+  string string_value = 9;
+  bytes bytes_value = 10;
+  uint32 uint32_value = 11;
+  sfixed32 sfixed32_value = 12;
+  sfixed64 sfixed64_value = 13;
+  sint32 sint32_value = 14;
+  sint64 sint64_value = 15;
+}
+
+enum State {
+  option allow_alias = true;
+  STATE_UNSPECIFIED = 0;
+  STATE_READY = 1;
+  STATE_AVAILABLE = 1;
+  STATE_FAILED = -1;
+}
+
+// Field presence and mutually exclusive fields.
+message Presence {
+  string implicit = 1;
+  optional string explicit = 2;
+  Scalars message_value = 3;
+  State state = 4;
+  oneof choice {
+    string text = 5;
+    int32 number = 6;
+    Scalars detail = 7;
+  }
+  string renamed = 8 [json_name = "custom.name"];
+}
+
+message Collections {
+  repeated string names = 1;
+  repeated Scalars records = 2;
+  map<string, Scalars> by_name = 3;
+  map<int64, string> by_id = 4;
+  map<bool, State> by_flag = 5;
+  fixture.common.v1.Imported imported = 6;
+}
+
+// A recursive message with a nested type.
+message Node {
+  message Metadata {
+    string label = 1;
+  }
+  Node next = 1;
+  repeated Node children = 2;
+  Metadata metadata = 3;
+}
+
+message WellKnown {
+  google.protobuf.Any any_value = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  google.protobuf.Duration duration = 3;
+  google.protobuf.FieldMask mask = 4;
+  google.protobuf.Struct object = 5;
+  google.protobuf.Value value = 6;
+  google.protobuf.ListValue list = 7;
+  google.protobuf.Empty empty = 8;
+  google.protobuf.DoubleValue double_value = 9;
+  google.protobuf.FloatValue float_value = 10;
+  google.protobuf.Int64Value int64_value = 11;
+  google.protobuf.UInt64Value uint64_value = 12;
+  google.protobuf.Int32Value int32_value = 13;
+  google.protobuf.UInt32Value uint32_value = 14;
+  google.protobuf.BoolValue bool_value = 15;
+  google.protobuf.StringValue string_value = 16;
+  google.protobuf.BytesValue bytes_value = 17;
+  google.protobuf.NullValue null_value = 18;
+}

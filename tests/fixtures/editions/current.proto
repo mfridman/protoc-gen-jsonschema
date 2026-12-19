@@ -1,0 +1,3 @@
+edition = "2024";
+package fixture.current.v1;
+message Current { string name = 1; }

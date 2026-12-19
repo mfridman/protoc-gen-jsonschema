@@ -1,0 +1,8 @@
+syntax = "proto3";
+package fixture.unsupported.v1;
+import "buf/validate/validate.proto";
+message Custom {
+  string name = 1 [(buf.validate.field).cel = {
+    id: "name.custom", message: "custom constraint", expression: "this.startsWith('a')"
+  }];
+}

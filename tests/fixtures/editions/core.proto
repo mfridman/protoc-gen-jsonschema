@@ -1,0 +1,16 @@
+edition = "2023";
+package fixture.editions.v1;
+import "buf/validate/validate.proto";
+
+message Explicit {
+  int32 count = 1 [(buf.validate.field).required = true];
+  string name = 2 [(buf.validate.field).string.min_len = 1];
+  int32 implicit = 3 [features.field_presence = IMPLICIT, (buf.validate.field).int32.gt = 0];
+  string legacy = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+enum Closed {
+  option features.enum_type = CLOSED;
+  CLOSED_UNSPECIFIED = 0;
+  CLOSED_READY = 1;
+}
+message Enums { Closed closed = 1; }
