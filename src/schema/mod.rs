@@ -3,6 +3,8 @@
 mod index;
 mod integer;
 mod protovalidate;
+#[cfg(test)]
+mod upstream;
 mod well_known;
 
 use std::collections::{BTreeMap, BTreeSet};

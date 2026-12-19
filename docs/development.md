@@ -28,6 +28,27 @@ The script checks formatting, lint results, documentation, tests, and packaging.
 It compares output from protoc and Buf.
 The conformance tests compare generated schemas with the Go implementations of ProtoJSON and Protovalidate.
 
+### Upstream conformance
+
+The full suite also runs the [Protovalidate v1.3.0 cases](https://github.com/bufbuild/protovalidate/tree/v1.3.0/tools/protovalidate-conformance/internal/cases).
+The first run needs network access to download the pinned Go module and its dependencies.
+The exporter runs in a temporary copy because the upstream harness keeps its cases in an internal Go package.
+
+To run this comparison separately, use these commands.
+
+```sh
+python3 scripts/export-upstream.py
+cargo test --locked --lib schema::upstream -- --ignored --nocapture
+```
+
+The test generates one schema per root message so an unsupported rule cannot exclude unrelated messages in the same file.
+It checks each schema against the Draft 2020-12 meta-schema.
+It then compares the validation result for the emitted ProtoJSON with the expected upstream verdict.
+
+See `target/upstream/report.json` for each case and the totals.
+The report lists proto2 targets, unmapped rules, expected compilation or runtime errors, and inputs without a ProtoJSON representation as separate skips.
+The test fails on mismatches, unexpected generation errors, or fewer than 1,289 comparisons across the 2,886 pinned cases.
+
 ## Release checks
 
 - Validate generated schemas with a Draft 2020-12 validator.
