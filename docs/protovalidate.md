@@ -39,7 +39,9 @@ The generator resolves Edition feature settings before applying these rules.
 A field without presence becomes required when its rules reject its omitted default value.
 For example, an implicit string with `min_len = 1` must appear in valid emitted JSON.
 
-`IGNORE_IF_ZERO_VALUE` permits zero values only for fields without presence.
+`IGNORE_IF_ZERO_VALUE` skips validation for zero values on fields without presence.
+It also skips zero scalar values in repeated items, map keys, and map values.
+For example, an integer map key uses the JSON string `"0"` for zero.
 `IGNORE_ALWAYS` also bypasses validation rules on referenced messages.
 Intrinsic ProtoJSON types and ordinary oneof constraints still apply.
 

@@ -80,6 +80,15 @@ fn official_protojson_and_protovalidate_agree() {
     ] {
         add("Ignored", value);
     }
+    for value in ["", "a", "ab"] {
+        add("IgnoredZeros", json!({"tags":[value]}));
+        add("IgnoredZeros", json!({"labels":{value:"ok"}}));
+        add("IgnoredZeros", json!({"labels":{"ok":value}}));
+    }
+    for value in ["0", "1", "2"] {
+        add("IgnoredZeros", json!({"counts":{value:"2"}}));
+        add("IgnoredZeros", json!({"counts":{"2":value}}));
+    }
     for value in [
         "",
         "a@b",

@@ -443,7 +443,6 @@ impl<'a> Generator<'a> {
         &self,
         field: &FieldDescriptorProto,
     ) -> Result<Value, GenerateError> {
-        use field_descriptor_proto::Type;
         if field.label == Some(field_descriptor_proto::Label::Repeated) {
             return Ok(if self.map_entry(field).is_some() {
                 json!({})
@@ -451,6 +450,14 @@ impl<'a> Generator<'a> {
                 json!([])
             });
         }
+        self.singular_default(field)
+    }
+
+    fn singular_default(
+        &self,
+        field: &FieldDescriptorProto,
+    ) -> Result<Value, GenerateError> {
+        use field_descriptor_proto::Type;
         Ok(match field.r#type {
             Some(Type::String | Type::Bytes) => json!(""),
             Some(Type::Bool) => json!(false),

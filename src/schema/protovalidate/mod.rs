@@ -276,6 +276,16 @@ impl Generator<'_> {
                 self.scalar_constraint(field, kind, value, schema, path)?;
             }
         }
+        if target != ScalarTarget::Field
+            && rules.ignore == Some(Ignore::IfZeroValue)
+            && field.r#type != Some(Type::Message)
+        {
+            let mut zero = self.singular_default(field)?;
+            if target == ScalarTarget::MapKey && !zero.is_string() {
+                zero = json!(zero.to_string());
+            }
+            *schema = json!({"anyOf":[{"const":zero}, schema.take()]});
+        }
         Ok(())
     }
 

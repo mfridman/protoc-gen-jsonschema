@@ -103,3 +103,17 @@ message MapKeys {
   map<uint64, string> wide_keys = 2 [(buf.validate.field).map.keys.uint64.gt = 9007199254740993];
   map<bool, string> bool_keys = 3 [(buf.validate.field).map.keys.bool.const = true];
 }
+
+message IgnoredZeros {
+  repeated string tags = 1 [(buf.validate.field).repeated.items = {
+    ignore: IGNORE_IF_ZERO_VALUE, string: { min_len: 2 }
+  }];
+  map<string, string> labels = 2 [(buf.validate.field).map = {
+    keys: { ignore: IGNORE_IF_ZERO_VALUE, string: { min_len: 2 } },
+    values: { ignore: IGNORE_IF_ZERO_VALUE, string: { min_len: 2 } }
+  }];
+  map<int32, int64> counts = 3 [(buf.validate.field).map = {
+    keys: { ignore: IGNORE_IF_ZERO_VALUE, int32: { gt: 1 } },
+    values: { ignore: IGNORE_IF_ZERO_VALUE, int64: { gt: 1 } }
+  }];
+}
