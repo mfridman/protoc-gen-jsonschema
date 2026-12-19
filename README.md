@@ -4,7 +4,8 @@ Generate JSON Schema Draft 2020-12 from Protobuf messages with `protoc` or Buf.
 Each schema describes the JSON that a ProtoJSON serializer emits.
 
 ```sh
-cargo install --git https://github.com/mfridman/protoc-gen-jsonschema --locked
+cargo install --locked --git https://github.com/mfridman/protoc-gen-jsonschema \
+  protoc-gen-jsonschema
 ```
 
 Save this message in `user.proto`.
