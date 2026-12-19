@@ -68,6 +68,12 @@ message Ignored {
   Child child = 1 [(buf.validate.field).ignore = IGNORE_ALWAYS];
   repeated Child children = 2 [(buf.validate.field).repeated.items.ignore = IGNORE_ALWAYS];
   Child checked = 3;
+  map<string, Child> by_name = 4 [(buf.validate.field).map = {
+    max_pairs: 1, keys: { string: { min_len: 1 } }, values: { ignore: IGNORE_ALWAYS }
+  }];
+  repeated string tags = 5 [(buf.validate.field).repeated = {
+    max_items: 2, unique: false, items: { string: { min_len: 1 } }
+  }];
 }
 
 message Formats {

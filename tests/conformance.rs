@@ -71,6 +71,12 @@ fn official_protojson_and_protovalidate_agree() {
         json!({"children":[{}]}),
         json!({"checked":{}}),
         json!({"checked":{"name":"x"}}),
+        json!({"byName":{"a":{}}}),
+        json!({"byName":{"":{}}}),
+        json!({"byName":{"a":{},"b":{}}}),
+        json!({"tags":[""]}),
+        json!({"tags":["a","a"]}),
+        json!({"tags":["a","b","c"]}),
     ] {
         add("Ignored", value);
     }
